@@ -1,0 +1,10 @@
+{
+    "tinygo.target": "pico",
+    "go.buildTags": "cortexm,baremetal,linux,arm,rp2040,rp,pico",
+    "go.toolsEnvVars": {
+        "GOOS": "linux",
+        "GOARCH": "arm",
+        "TINYGOROOT": "/usr/lib/tinygo"
+    },
+    "go.goroot": "/home/jsomerville/.cache/tinygo/goroot-abaed61d73661c6362dea7134e81a61fdff530f8bb01ac2d17fda9ecb77eb610"
+}
