@@ -1,62 +1,89 @@
 package main
 
 import (
-	"device/rp"
-	"fmt"
 	"machine"
 	"time"
 )
 
 func main() {
 	if err := run(); err != nil {
-		panic(err)
+		println(err.Error())
+		return
 	}
-}
-
-// Configure PWM for 144hz (Period in ns: 1,000,000,000 / 144 = 6944444)
-var cfg = machine.PWMConfig{
-	Period: 6944444,
 }
 
 func run() error {
-	configurePWM(0, machine.GPIO16, machine.GPIO17)
-	configurePWM(7, machine.GPIO14, machine.GPIO15)
-
-	isOpaque := true
+	left, err := newLens(machine.GP16, machine.GP17, machine.PWM0)
+	if err != nil {
+		return err
+	}
+	right, err := newLens(machine.GP14, machine.GP15, machine.PWM7)
+	if err != nil {
+		return err
+	}
 
 	for {
-		if isOpaque {
-			// Out of phase: Set B_INV bit (Bit 5) on Slice 7 Control/Status Register
-			rp.PWM.CH7_CSR.SetBits(rp.PWM_CH7_CSR_B_INV)
-			rp.PWM.CH0_CSR.ClearBits(rp.PWM_CH0_CSR_B_INV)
-		} else {
-			// In phase: Clear B_INV bit
-			rp.PWM.CH7_CSR.ClearBits(rp.PWM_CH7_CSR_B_INV)
-			rp.PWM.CH0_CSR.SetBits(rp.PWM_CH0_CSR_B_INV)
-		}
-
-		isOpaque = !isOpaque
-		time.Sleep(500 * time.Millisecond)
+		right.clear()
+		left.opaque()
+		time.Sleep(time.Second)
+		left.clear()
+		right.opaque()
+		time.Sleep(time.Second)
 	}
 }
 
-func configurePWM(slice int, a, b machine.Pin) error {
-	pwm := machine.PWM0
-	if slice == 7 {
-		pwm = machine.PWM7
-	}
-	pwm.Configure(cfg)
+const (
+	// PWM frequency used to toggle the AC wave.
+	// Must be a multiple of 144 to prevent DC bias in the lens.
+	carrierFreqHz        = 576
+	period        uint64 = 1_000_000_000 / carrierFreqHz
+)
 
-	chA, err := pwm.Channel(a)
-	if err != nil {
-		return fmt.Errorf("failed to configure GPIO%d: %v", a, err)
+var (
+	pinCfg = machine.PinConfig{
+		Mode: machine.PinOutput,
 	}
-	chB, err := pwm.Channel(b)
-	if err != nil {
-		return fmt.Errorf("failed to configure GPIO%d: %v", b, err)
+	pwmCfg = machine.PWMConfig{
+		Period: period,
 	}
-	level := pwm.Top() / 2
-	pwm.Set(chA, level)
-	pwm.Set(chB, level)
-	return nil
+)
+
+type lens struct {
+	A, B uint8
+	PWM  pwm
+}
+
+func newLens(a, b machine.Pin, p pwm) (*lens, error) {
+	a.Configure(pinCfg)
+	b.Configure(pinCfg)
+	if err := p.Configure(pwmCfg); err != nil {
+		return nil, err
+	}
+
+	chA, _ := p.Channel(a)
+	chB, _ := p.Channel(b)
+
+	return &lens{chA, chB, p}, nil
+}
+
+func (l *lens) opaque() {
+	halfDuty := l.PWM.Top() / 2
+
+	l.PWM.Set(l.A, halfDuty)
+	l.PWM.SetInverting(l.B, true)
+	l.PWM.Set(l.B, halfDuty)
+}
+
+func (l *lens) clear() {
+	l.PWM.Set(l.A, 0)
+	l.PWM.SetInverting(l.B, false)
+	l.PWM.Set(l.B, 0)
+}
+
+type pwm interface {
+	Configure(machine.PWMConfig) error
+	Channel(machine.Pin) (uint8, error)
+	Set(uint8, uint32)
+	SetInverting(uint8, bool)
+	Top() uint32
 }
