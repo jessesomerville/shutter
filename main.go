@@ -22,21 +22,30 @@ func run() error {
 		return err
 	}
 
+	diodePin := machine.GP13
+	diodePin.Configure(machine.PinConfig{Mode: machine.PinInputPulldown})
+	diodePin.SetInterrupt(machine.PinRising, func(pin machine.Pin) {
+		left.toggle()
+		right.toggle()
+		println("Toggled")
+	})
+
+	left.opaque()
+	right.clear()
 	for {
-		right.clear()
-		left.opaque()
-		time.Sleep(time.Second)
-		left.clear()
-		right.opaque()
-		time.Sleep(time.Second)
+		time.Sleep(time.Hour)
 	}
 }
 
 const (
+	displayHz = 144
+
 	// PWM frequency used to toggle the AC wave.
 	// Must be a multiple of 144 to prevent DC bias in the lens.
-	carrierFreqHz        = 576
+	carrierFreqHz        = displayHz * 4
 	period        uint64 = 1_000_000_000 / carrierFreqHz
+
+	frametime = time.Second / displayHz
 )
 
 var (
@@ -46,11 +55,16 @@ var (
 	pwmCfg = machine.PWMConfig{
 		Period: period,
 	}
+	diodeCfg = machine.PinConfig{
+		Mode: machine.PinInputPulldown,
+	}
 )
 
 type lens struct {
 	A, B uint8
 	PWM  pwm
+
+	isOpaque bool
 }
 
 func newLens(a, b machine.Pin, p pwm) (*lens, error) {
@@ -63,7 +77,13 @@ func newLens(a, b machine.Pin, p pwm) (*lens, error) {
 	chA, _ := p.Channel(a)
 	chB, _ := p.Channel(b)
 
-	return &lens{chA, chB, p}, nil
+	l := &lens{
+		A:   chA,
+		B:   chB,
+		PWM: p,
+	}
+
+	return l, nil
 }
 
 func (l *lens) opaque() {
@@ -72,12 +92,22 @@ func (l *lens) opaque() {
 	l.PWM.Set(l.A, halfDuty)
 	l.PWM.SetInverting(l.B, true)
 	l.PWM.Set(l.B, halfDuty)
+	l.isOpaque = true
 }
 
 func (l *lens) clear() {
 	l.PWM.Set(l.A, 0)
 	l.PWM.SetInverting(l.B, false)
 	l.PWM.Set(l.B, 0)
+	l.isOpaque = false
+}
+
+func (l *lens) toggle() {
+	if l.isOpaque {
+		l.clear()
+	} else {
+		l.opaque()
+	}
 }
 
 type pwm interface {
